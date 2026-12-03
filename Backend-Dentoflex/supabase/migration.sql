@@ -23,6 +23,8 @@ CREATE TABLE pacientes (
   genero           genero NOT NULL,
   telefono         VARCHAR(15) NOT NULL,
   email            VARCHAR(255) NOT NULL UNIQUE,
+  foto_url         TEXT,
+  rol              TEXT NOT NULL DEFAULT 'paciente',
   created_at       TIMESTAMPTZ DEFAULT NOW(),
   updated_at       TIMESTAMPTZ DEFAULT NOW()
 );
@@ -63,6 +65,27 @@ CREATE TABLE citas (
   -- Un dentista no puede tener dos citas al mismo tiempo (activas)
   CONSTRAINT unique_cita_activa UNIQUE (dentista_id, fecha, hora)
     DEFERRABLE INITIALLY DEFERRED
+);
+
+-- ─── TABLA: dentista_usuarios ────────────────────────
+-- Vincula una cuenta de Supabase Auth con un dentista (la crea el admin)
+CREATE TABLE dentista_usuarios (
+  id           UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+  dentista_id  UUID NOT NULL REFERENCES dentistas(id) ON DELETE CASCADE,
+  email        VARCHAR(255) NOT NULL,
+  rol          TEXT NOT NULL DEFAULT 'dentista',
+  created_at   TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- ─── TABLA: mensajes (chat por cita) ─────────────────
+CREATE TABLE mensajes (
+  id          UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  cita_id     UUID NOT NULL REFERENCES citas(id) ON DELETE CASCADE,
+  emisor_id   UUID NOT NULL,
+  emisor_rol  TEXT NOT NULL,
+  contenido   TEXT NOT NULL,
+  leido       BOOLEAN DEFAULT FALSE,
+  created_at  TIMESTAMPTZ DEFAULT NOW()
 );
 
 -- ─── ÍNDICES ─────────────────────────────────────────
@@ -125,11 +148,51 @@ CREATE POLICY "horarios_select_auth"
   ON horarios_disponibles FOR SELECT
   USING (auth.role() = 'authenticated');
 
+-- ─── RLS: dentista_usuarios y mensajes ───────────────
+ALTER TABLE dentista_usuarios ENABLE ROW LEVEL SECURITY;
+ALTER TABLE mensajes ENABLE ROW LEVEL SECURITY;
+
+-- Cada dentista solo ve su propio vínculo de usuario
+CREATE POLICY "dentista_select_own"
+  ON dentista_usuarios FOR SELECT
+  USING (auth.uid() = id);
+
+-- Chat: ve los mensajes quien los envió, el paciente dueño de la cita
+-- y el dentista asignado a esa cita
+CREATE POLICY "mensajes_select"
+  ON mensajes FOR SELECT
+  USING (
+    emisor_id = auth.uid()
+    OR cita_id IN (
+      SELECT id FROM citas WHERE paciente_id = auth.uid()
+    )
+    OR cita_id IN (
+      SELECT c.id
+      FROM citas c
+      JOIN dentista_usuarios du ON du.dentista_id = c.dentista_id
+      WHERE du.id = auth.uid()
+    )
+  );
+
+-- Solo se puede enviar un mensaje como uno mismo
+CREATE POLICY "mensajes_insert"
+  ON mensajes FOR INSERT
+  WITH CHECK (emisor_id = auth.uid());
+
+-- ─── REALTIME: chat en tiempo real ───────────────────
+ALTER PUBLICATION supabase_realtime ADD TABLE mensajes;
+
+-- ─── STORAGE: bucket de fotos de perfil ──────────────
+-- Público para mostrar las fotos; el backend sube con la service_role
+INSERT INTO storage.buckets (id, name, public)
+VALUES ('avatares', 'avatares', true)
+ON CONFLICT (id) DO NOTHING;
+
 -- ─── DATOS DE EJEMPLO ────────────────────────────────
 INSERT INTO dentistas (nombres, apellidos, especialidad, foto_url) VALUES
-  ('Gordova', 'Lopez',       'Odontología General',   'assets/doctors/doctor1.jpg'),
-  ('Martinez', 'Castañeda',  'Ortodoncia',            'assets/doctors/doctor2.jpg'),
-  ('Romero', 'Huancal',      'Endodoncia',            'assets/doctors/doctor3.jpg');
+  ('Gordova', 'Lopez',       'Odontología General',   'assets/doctors/Doctor1.png'),
+  ('Martinez', 'Castañeda',  'Ortodoncia',            'assets/doctors/Doctor2.png'),
+  ('Romero', 'Huanca',      'Endodoncia',            'assets/doctors/Doctor3.png');
 
 -- Horarios: Lun-Vie 9:00-13:00 y 14:00-18:00 para el primer dentista
 INSERT INTO horarios_disponibles (dentista_id, dia_semana, hora_inicio, hora_fin)
@@ -152,3 +215,5 @@ INSERT INTO horarios_disponibles (dentista_id, dia_semana, hora_inicio, hora_fin
 SELECT id, dia, '10:00', '14:00'
 FROM dentistas CROSS JOIN (VALUES (1),(2),(3),(4),(5)) AS t(dia)
 WHERE apellidos = 'Huancal';
+
+

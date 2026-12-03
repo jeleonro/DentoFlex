@@ -20,7 +20,7 @@
           class="doctor"
           [class.selected-doctor]="selectedDoctor?.id === doctor.id"
           (click)="selectDoctor(doctor)">
-          <img [src]="doctor.foto_url || 'assets/icon/favicon.png'" [alt]="doctor.nombres">
+          <img [src]="doctor.foto_url || 'assets/icon/logo-persona.png'" [alt]="doctor.nombres">
           <p>{{ doctor.nombres }}<br>{{ doctor.apellidos }}</p>
           <small>{{ doctor.especialidad }}</small>
         </div>
